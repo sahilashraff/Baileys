@@ -29,7 +29,7 @@ const { buildRetryResendAddressing, isOwnDeviceJid } = await import('../../Socke
 const { default: makeWASocket } = await import('../../Socket')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
-const { decodeBinaryNode } = await import('../../WABinary')
+const { decodeBinaryNode, getBinaryNodeChild } = await import('../../WABinary')
 
 const meId = '5511999999999:4@s.whatsapp.net'
 const meLid = '123456789012345:4@lid'
@@ -99,6 +99,7 @@ describe('relayMessage retry to a single device', () => {
 	}
 
 	const relayRetry = async (destinationJid: string, participantJid: string) => {
+		let encryptions = 0
 		const creds = initAuthCreds()
 		creds.me = { id: meId, lid: meLid, name: 'Test' }
 		const sock = makeWASocket({
@@ -108,7 +109,10 @@ describe('relayMessage retry to a single device', () => {
 			makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 				...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
 				validateSession: async () => ({ exists: true }),
-				encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) })
+				encryptMessage: async () => {
+					encryptions++
+					return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
+				}
 			})
 		})
 
@@ -122,7 +126,7 @@ describe('relayMessage retry to a single device', () => {
 			const nodes = await Promise.all(sentFrames.map(decodeSentNode))
 			const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === 'RETRY_1')
 			expect(stanza).toBeDefined()
-			return stanza!.attrs
+			return { stanza: stanza!, attrs: stanza!.attrs, encryptions }
 		} finally {
 			// let the socket's startup tasks settle first, or end() leaves the event buffer timer running
 			await new Promise(resolve => setTimeout(resolve, 50))
@@ -131,14 +135,22 @@ describe('relayMessage retry to a single device', () => {
 	}
 
 	it('names the chat as recipient when resending to our own LID device', async () => {
-		const attrs = await relayRetry('222222222222222@lid', '123456789012345:7@lid')
+		const { attrs } = await relayRetry('222222222222222@lid', '123456789012345:7@lid')
 		expect(attrs.to).toBe('123456789012345:7@lid')
 		expect(attrs.recipient).toBe('222222222222222@lid')
 	})
 
 	it('sends a retry for another user straight to their device without a recipient', async () => {
-		const attrs = await relayRetry('222222222222222@lid', '222222222222222:3@lid')
+		const { attrs } = await relayRetry('222222222222222@lid', '222222222222222:3@lid')
 		expect(attrs.to).toBe('222222222222222:3@lid')
 		expect(attrs.recipient).toBeUndefined()
+	})
+
+	// WhatsApp rejects a stanza carrying the device both as a direct <enc> and in <participants> (479).
+	it('encrypts a 1:1 retry once, without also fanning it out to the device', async () => {
+		const { stanza, encryptions } = await relayRetry('222222222222222@lid', '222222222222222:3@lid')
+		expect(encryptions).toBe(1)
+		expect(getBinaryNodeChild(stanza, 'participants')).toBeUndefined()
+		expect(getBinaryNodeChild(stanza, 'enc')).toBeDefined()
 	})
 })
