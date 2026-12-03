@@ -1973,6 +1973,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	// WhatsApp delivers some contact statuses as top-level <status> stanzas rather than <message> ones.
+	// The server keeps redelivering an unacknowledged one and eventually closes the stream over it,
+	// so encrypted statuses take the message path (same decrypt, receipt and class="status" ack).
+	const handleStatus = async (node: BinaryNode) => {
+		if (getBinaryNodeChild(node, 'enc')) {
+			await handleMessage(node)
+		} else {
+			await sendMessageAck(node)
+		}
+	}
+
 	/// processes a node with the given function
 	/// and adds the task to the existing buffer if we're buffering events
 	const processNodeWithBuffer = async <T>(
@@ -1992,6 +2003,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			['message', handleMessage],
+			['status', handleStatus],
 			['call', handleCall],
 			['receipt', handleReceipt],
 			['notification', handleNotification]
@@ -2023,7 +2035,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
-			await sendMessageAck(node, type === 'message' ? NACK_REASONS.UnhandledError : undefined)
+			await sendMessageAck(node, type === 'message' || type === 'status' ? NACK_REASONS.UnhandledError : undefined)
 			return
 		}
 
@@ -2039,6 +2051,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	// recv a message
 	ws.on('CB:message', async (node: BinaryNode) => {
 		await processNode('message', node, 'processing message', handleMessage)
+	})
+
+	ws.on('CB:status', async (node: BinaryNode) => {
+		await processNode('status', node, 'processing status', handleStatus)
 	})
 
 	ws.on('CB:call', async (node: BinaryNode) => {
