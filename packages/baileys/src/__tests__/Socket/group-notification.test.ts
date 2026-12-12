@@ -142,6 +142,23 @@ describe('w:gp2 notification push name', () => {
 		expect(client.updates).toContainEqual(expect.objectContaining({ id: REQUESTER_LID, notify: 'Requester' }))
 	})
 
+	it('emits the changed number as a group participant', async () => {
+		await client.receive(
+			groupNotification(
+				{ participant: ADMIN_LID },
+				{
+					tag: 'modify',
+					attrs: {},
+					content: [{ tag: 'participant', attrs: { jid: REQUESTER_LID, phone_number: REQUESTER_PN } }]
+				}
+			)
+		)
+		expect(client.upserts[0]?.messageStubType).toBe(WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER)
+		expect(client.upserts[0]?.messageStubParameters?.map(value => JSON.parse(value))).toEqual([
+			{ id: REQUESTER_LID, phoneNumber: REQUESTER_PN }
+		])
+	})
+
 	it('keeps the author push name on other group changes', async () => {
 		await client.receive(
 			groupNotification({ participant: ADMIN_LID, notify: 'Admin' }, { tag: 'subject', attrs: { subject: 'New name' } })
