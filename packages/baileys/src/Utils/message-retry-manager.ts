@@ -351,12 +351,14 @@ export class MessageRetryManager {
 	/**
 	 * Mark retry as successful
 	 */
-	markRetrySuccess(messageId: string): void {
+	markRetrySuccess(messageId: string, destination?: string): void {
 		this.statistics.successfulRetries++
 		// Clean up retry counter for successful message
 		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
-		this.removeRecentMessage(messageId)
+		// Other devices in a group can request the same message independently.
+		if (destination === undefined) this.removeRecentMessage(messageId)
+		else if (!destination.endsWith('@g.us')) this.deleteRecentMessage(destination, messageId)
 	}
 
 	/**
