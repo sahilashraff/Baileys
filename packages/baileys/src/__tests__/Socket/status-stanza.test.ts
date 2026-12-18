@@ -177,3 +177,19 @@ describe('<status> stanza', () => {
 		await teardown()
 	})
 })
+
+it('keeps a queued offline status ahead of live statuses from the same participant', async () => {
+	const { ws, sent, teardown } = await setup()
+	try {
+		const [receive] = ws.listeners('CB:status') as Array<(node: BinaryNode) => Promise<void>>
+		const deliver = (id: string, offline = false) =>
+			receive!(statusStanza({ id, ...(offline ? { offline: '1' } : {}) }, [plaintext(id)]))
+		const pending = [deliver('FIRST', true), deliver('QUEUED', true), deliver('LIVE1'), deliver('LIVE2')]
+		await Promise.all(pending)
+		await settle()
+		const receipts = (await sent()).filter(node => node.tag === 'receipt').map(node => node.attrs.id)
+		expect(receipts).toEqual(['FIRST', 'QUEUED', 'LIVE1', 'LIVE2'])
+	} finally {
+		await teardown()
+	}
+})

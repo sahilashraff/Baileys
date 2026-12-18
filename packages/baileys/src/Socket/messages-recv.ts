@@ -86,6 +86,7 @@ import {
 	pendingScheduledMessageCacheKey,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
+import { makeSenderOrder } from '../Utils/sender-order'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
 	commitTcTokenWithIndex,
@@ -3114,10 +3115,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	const senderOrder = makeSenderOrder(() => ws.isOpen)
+	registerConnectionEndHandler(senderOrder.close)
+	const offlineTurns = new WeakMap<BinaryNode, NonNullable<ReturnType<typeof senderOrder.reserve>>>()
+	const orderedOffline = (handler: (node: BinaryNode) => Promise<void>) => (node: BinaryNode) => {
+		const turn = offlineTurns.get(node)
+		return turn ? turn(() => handler(node)) : handler(node)
+	}
+
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', handleMessage],
-			['status', handleStatus],
+			['message', orderedOffline(handleMessage)],
+			['status', orderedOffline(handleStatus)],
 			['call', handleCall],
 			['receipt', handleReceipt],
 			['notification', handleNotification]
@@ -3165,8 +3174,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const isOffline = !!node.attrs.offline
 
+		const turn = senderOrder.reserve(type, node)
 		if (isOffline) {
+			if (turn) offlineTurns.set(node, turn)
 			offlineNodeProcessor.enqueue(type, node)
+		} else if (turn) {
+			await turn(() => processNodeWithBuffer(node, identifier, exec))
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)
 		}
